@@ -1,0 +1,169 @@
+<!doctype html><html lang="bn"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Life of Billionaire</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;user-select:none;-webkit-user-select:none;touch-action:none}
+body{overflow:hidden;background:#000;color:#fff;font:13px system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+.p{background:#0b1220cc;border:1px solid #ffffff22;border-radius:10px;padding:6px 9px}
+#hud{position:fixed;left:8px;top:8px;max-width:62%;line-height:1.5}
+#map{position:fixed;right:8px;top:8px;width:96px;height:96px;border-radius:10px;border:1px solid #ffffff44}
+#joy{position:fixed;left:22px;bottom:22px;width:110px;height:110px;border-radius:50%;background:#ffffff18;border:2px solid #ffffff44}
+#knob{position:absolute;left:32px;top:32px;width:42px;height:42px;border-radius:50%;background:#ffffffaa}
+button{font:600 13px system-ui;color:#fff;background:#1d4ed8;border:0;border-radius:10px;padding:9px 12px}
+.r{position:fixed;width:62px;height:62px;border-radius:50%;background:#0b1220bb;border:2px solid #ffffff55}
+#jump{right:20px;bottom:22px}#run{right:92px;bottom:22px}#act{right:20px;bottom:94px;background:#15803dee;display:none}
+#phone{position:fixed;right:8px;top:112px;width:96px}
+#panel{position:fixed;inset:5% 8%;background:#0f172af5;border-radius:14px;padding:12px;overflow:auto;display:none;touch-action:pan-y}
+#panel *{touch-action:pan-y}#panel h2{font-size:17px;margin-bottom:6px}#panel p{margin:5px 0;line-height:1.5}#panel button{margin:4px 4px 0 0}
+#msg{position:fixed;left:50%;top:40%;transform:translateX(-50%);display:none;text-align:center;max-width:80%;pointer-events:none}
+</style></head><body>
+<canvas id="c"></canvas><div id="hud" class="p"></div><canvas id="map" width="192" height="192" style="position:fixed;left:auto;top:8px;right:8px;width:96px;height:96px"></canvas>
+<div id="joy"><div id="knob"></div></div>
+<button id="jump" class="r">লাফ</button><button id="run" class="r">দৌড়</button><button id="act" class="r">কাজ</button>
+<button id="phone">📱 ফোন</button><div id="panel"></div><div id="msg" class="p"></div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),cv=$('c'),gl=cv.getContext('webgl',{antialias:true});
+const fresh=()=>({x:0,z:14,cash:1500,bank:0,loan:0,hunger:80,energy:90,hyg:80,hp:100,xp:0,day:1,min:480,car:false,fuel:100,cx:44,cz:8,shop:false,stock:0,price:30,cashier:false,sold:0,rev:0,exp:0,done:[]});
+let S=fresh(),hasSave=false;
+try{const d=JSON.parse(localStorage.getItem('lob1'));if(d){S=Object.assign(fresh(),d);hasSave=true}}catch(e){}
+const save=()=>{try{localStorage.setItem('lob1',JSON.stringify(S));return true}catch(e){return false}};
+/* ---------- WebGL ---------- */
+const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(o);return o};
+const pg=gl.createProgram();
+gl.attachShader(pg,sh(gl.VERTEX_SHADER,`attribute vec3 p,n;uniform mat4 vp;uniform vec3 o,s;uniform float a;varying vec3 N,W,L;
+void main(){float c=cos(a),q=sin(a);vec3 v=p*s;W=o+vec3(v.x*c+v.z*q,v.y,v.z*c-v.x*q);N=vec3(n.x*c+n.z*q,n.y,n.z*c-n.x*q);L=v;gl_Position=vp*vec4(W,1.);}`));
+gl.attachShader(pg,sh(gl.FRAGMENT_SHADER,`precision mediump float;uniform vec3 col,sun,sky,eye;uniform float day,win;varying vec3 N,W,L;
+void main(){float d=max(dot(N,sun),0.);vec3 c=col*(.25+.3*day+d*.65*day);
+if(win>0.&&abs(N.y)<.5){float u=abs(N.x)>abs(N.z)?W.z:W.x;if(fract(u*.45)>.3&&fract(W.y*.5)>.4){float on=step(.55,fract(sin(floor(u*.45)*12.9+floor(W.y*.5)*78.2)*437.5));c=mix(vec3(.12,.2,.3)+sky*.3*day,vec3(1.,.82,.45),on*(1.-day));}}
+float f=clamp((length(W-eye)-50.)/130.,0.,1.);gl_FragColor=vec4(mix(c,sky,f),1.);}`));
+gl.linkProgram(pg);gl.useProgram(pg);
+const V=[];for(let ax=0;ax<3;ax++)for(const s of[-1,1]){const n=[0,0,0];n[ax]=s;for(const[u,v]of[[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]]){const p=[0,0,0];p[ax]=s*.5;p[(ax+1)%3]=u*.5;p[(ax+2)%3]=v*.5;V.push(...p,...n)}}
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(V),gl.STATIC_DRAW);
+['p','n'].forEach((a,i)=>{const l=gl.getAttribLocation(pg,a);gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,3,gl.FLOAT,false,24,i*12)});
+const U={};['vp','o','s','a','col','sun','sky','eye','day','win'].forEach(k=>U[k]=gl.getUniformLocation(pg,k));
+gl.enable(gl.DEPTH_TEST);
+function box(x,y,z,w,h,d,c,a=0,win=0){gl.uniform3f(U.o,x,y,z);gl.uniform3f(U.s,w,h,d);gl.uniform1f(U.a,a);gl.uniform1f(U.win,win);gl.uniform3fv(U.col,c);gl.drawArrays(gl.TRIANGLES,0,36)}
+/* ---------- City ---------- */
+const places=[
+{id:'home',n:'বাড়ি',x:-22,z:22,c:[.75,.55,.4],h:6},
+{id:'office',n:'অফিস (চাকরি)',x:22,z:22,c:[.45,.55,.7],h:18},
+{id:'food',n:'রেস্টুরেন্ট',x:-22,z:-22,c:[.75,.3,.25],h:6},
+{id:'bank',n:'ব্যাংক',x:22,z:-22,c:[.8,.78,.68],h:10},
+{id:'shop',n:'সুপারমার্কেট',x:-66,z:22,c:[.25,.6,.4],h:7},
+{id:'cars',n:'গাড়ির শোরুম',x:66,z:22,c:[.35,.4,.45],h:6},
+{id:'fuel',n:'ফুয়েল স্টেশন',x:66,z:-22,c:[.85,.65,.15],h:4}];
+const solids=places.map(p=>({x:p.x,z:p.z,w:14,d:12,h:p.h,c:p.c}));
+places.forEach(p=>{p.dx=p.x;p.dz=p.z+(p.z>0?-8:8)});
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+for(const bx of[-66,-22,22,66])for(const bz of[-66,-22,22,66]){if(places.some(p=>p.x===bx&&p.z===bz))continue;
+ if(rnd()<.15){solids.push({park:1,x:bx,z:bz});continue}
+ for(const ox of[-8,8])solids.push({x:bx+ox,z:bz+(rnd()*6-3),w:11,d:12+rnd()*8,h:6+rnd()*22,c:[.4+rnd()*.35,.4+rnd()*.25,.4+rnd()*.25]})}
+const hit=(x,z,r)=>Math.abs(x)>95||Math.abs(z)>95||solids.some(b=>!b.park&&Math.abs(x-b.x)<b.w/2+r&&Math.abs(z-b.z)<b.d/2+r);
+/* traffic and people */
+const traffic=[-44,0,44].flatMap((r,i)=>[{h:1,l:r+2,t:i*50-80,v:9,c:[.7,.1,.1]},{h:0,l:r-2,t:i*40-60,v:-8,c:[.1,.25,.65]}]);
+const spawn=i=>({x:[-48,-40,-4,4,40,48][i%6],z:Math.random()*160-80,d:i%2?1:-1,path:null,c:[Math.random()*.8,Math.random()*.6,Math.random()*.8]});
+const people=Array.from({length:14},(_,i)=>spawn(i));
+/* ---------- Game logic ---------- */
+let yaw=0,pitch=.45,py=0,vy=0,driving=false,speed=0,dir=Math.PI,running=false,jx=0,jy=0,paused=false,mt=0,saveT=0,walk=0;
+const tk=n=>'৳'+Math.round(n).toLocaleString('en-IN');
+function msg(t){const m=$('msg');m.textContent=t;m.style.display='block';mt=3}
+const value=()=>S.cash+S.bank-S.loan+(S.shop?20000+S.stock*18:0)+(S.car?8000:0);
+const goals=[['প্রথম বেতন আয় করো',()=>S.xp>=10,100],['প্রথম গাড়ি কেনো',()=>S.car,500],['প্রথম দোকান কেনো',()=>S.shop,1000],['ক্যাশিয়ার নিয়োগ দাও',()=>S.cashier,500],['১০০টি পণ্য বিক্রি করো',()=>S.sold>=100,2000],['মোট সম্পদ ১ লাখ করো',()=>value()>=1e5,5000],['মিলিয়নেয়ার হও',()=>value()>=1e6,50000]];
+const stage=()=>value()>=1e9?'বিলিয়নেয়ার':value()>=1e6?'মিলিয়নেয়ার':S.shop?'ছোট ব্যবসায়ী':S.xp>=10?'চাকরিজীবী':'সাধারণ মানুষ';
+function checkGoals(){goals.forEach((g,i)=>{if(!S.done.includes(i)&&g[1]()){S.done.push(i);S.cash+=g[2];msg('🏆 '+g[0]+' — পুরস্কার '+tk(g[2]));save()}})}
+function newDay(){S.day++;const wage=S.cashier?400:0,rent=S.shop?150:0,int=Math.ceil(S.loan*.01);
+ let due=wage+rent;const fromCash=Math.min(S.cash,due);S.cash-=fromCash;due-=fromCash;const fromBank=Math.min(S.bank,due);S.bank-=fromBank;due-=fromBank;
+ S.loan+=int+due;S.exp+=wage+rent+int;msg(`দিন ${S.day}: বেতন ও ভাড়া ${tk(wage+rent)}, সুদ ${tk(int)}`+(due?` (বাকি ${tk(due)} ঋণে যোগ হলো)`:''));save()}
+function tick(min){while(min>0){const m=Math.min(min,30);min-=m;S.min+=m;S.hunger=Math.max(0,S.hunger-m*.055);S.energy=Math.max(0,S.energy-m*.04);S.hyg=Math.max(0,S.hyg-m*.035);
+ S.hp=Math.max(10,Math.min(100,S.hp+(S.hunger<5||S.energy<5?-m*.08:m*.02)));if(S.min>=1440){S.min-=1440;newDay()}}}
+const isOpen=()=>S.min>=480&&S.min<1320;
+function sell(){const sp=places[4];if(!isOpen()||S.stock<1)return false;if(!S.cashier&&Math.hypot(S.x-sp.x,S.z-sp.z)>20)return false;
+ if(Math.random()>Math.max(.05,Math.min(1,(55-S.price)/30)))return false;const q=Math.min(S.stock,1+Math.random()*3|0);S.stock-=q;S.sold+=q;S.cash+=q*S.price;S.rev+=q*S.price;return true}
+function pay(c){if(S.cash<c){msg('যথেষ্ট নগদ টাকা নেই');return false}S.cash-=c;return true}
+/* ---------- Panels ---------- */
+let acts=[];
+function open(title,text,list){paused=true;jx=jy=0;acts=list;$('panel').style.display='block';
+ $('panel').innerHTML=`<h2>${title}</h2>${text}<div>${list.map((a,i)=>`<button data-i="${i}">${a[0]}</button>`).join('')}<button data-i="-1" style="background:#475569">বন্ধ করো</button></div>`}
+function close(){paused=false;$('panel').style.display='none'}
+$('panel').addEventListener('click',e=>{const i=e.target.dataset.i;if(i===undefined)return;if(+i<0)return close();const a=acts[+i];a[1]();checkGoals();save();if(a[2])a[2]();else close();hud()});
+const menu={
+home:()=>open('🏠 বাড়ি','<p>ঘুমাও, গোসল করো বা খাও।</p>',[['৮ ঘণ্টা ঘুমাও',()=>{tick(480);S.energy=100;msg('ঘুম ভালো হলো')}],['গোসল করো',()=>{tick(20);S.hyg=100}],['ভাত খাও (৳৬০)',()=>{if(pay(60)){S.hunger=Math.min(100,S.hunger+45);tick(20)}},menu.home],['পানি খাও',()=>{S.hp=Math.min(100,S.hp+3)},menu.home]]),
+office:()=>open('🏢 অফিস','<p>৪ ঘণ্টার শিফট। খোলা সকাল ৮টা থেকে রাত ৮টা। শক্তি ও পরিচ্ছন্নতা ভালো থাকতে হবে।</p>',[['শিফট শুরু করো',()=>{if(S.min<480||S.min>=1200)return msg('অফিস এখন বন্ধ');if(S.energy<20||S.hunger<15)return msg('তুমি খুব ক্লান্ত বা ক্ষুধার্ত');const w=(S.hyg<30?600:800)+Math.min(400,S.xp*2);S.cash+=w;S.xp+=10;tick(240);S.energy=Math.max(0,S.energy-15);msg('বেতন পেলে '+tk(w))}]]),
+food:()=>open('🍛 রেস্টুরেন্ট','<p>ভালো খাবার।</p>',[['বিরিয়ানি (৳১৮০)',()=>{if(pay(180)){S.hunger=100;tick(30);msg('পেট ভরে গেল')}}]]),
+bank:()=>open('🏦 ব্যাংক',`<p>নগদ ${tk(S.cash)} | ব্যাংক ${tk(S.bank)} | ঋণ ${tk(S.loan)}<br>ঋণে দিনে ১% সুদ।</p>`,[['৳৫০০ জমা',()=>{if(pay(500))S.bank+=500},menu.bank],['সব জমা',()=>{S.bank+=S.cash;S.cash=0},menu.bank],['৳৫০০ তোলো',()=>{const a=Math.min(500,S.bank);S.bank-=a;S.cash+=a},menu.bank],['৳৫,০০০ ঋণ নাও',()=>{if(S.loan>=20000)return msg('ঋণের সীমা শেষ');S.loan+=5000;S.cash+=5000},menu.bank],['ঋণ শোধ করো',()=>{const a=Math.min(S.cash,S.loan);S.cash-=a;S.loan-=a},menu.bank]]),
+shop:()=>S.shop?open('🛒 তোমার সুপারমার্কেট',`<p>স্টক ${S.stock} | দাম ${tk(S.price)} (কেনা ৳১৮)<br>ক্যাশিয়ার: ${S.cashier?'আছে (দিনে ৳৪০০)':'নেই — বিক্রির জন্য দোকানের কাছে থাকো'}<br>বিক্রি ${S.sold}টি, আয় ${tk(S.rev)}, সব ব্যবসায়িক খরচ ${tk(S.exp)}<br>খোলা সকাল ৮টা–রাত ১০টা। দাম বেশি হলে ক্রেতা কমে।</p>`,[['৫০টি পণ্য কেনো (৳৯০০)',()=>{if(pay(900)){S.stock+=50;S.exp+=900}},menu.shop],['দাম +৫',()=>{S.price=Math.min(60,S.price+5)},menu.shop],['দাম −৫',()=>{S.price=Math.max(20,S.price-5)},menu.shop],[S.cashier?'ক্যাশিয়ার বাদ দাও':'ক্যাশিয়ার নিয়োগ দাও',()=>{S.cashier=!S.cashier},menu.shop]])
+ :open('🛒 সুপারমার্কেট বিক্রি হবে','<p>দাম ৳২০,০০০। টাকা কম থাকলে চাকরি করো বা ব্যাংক থেকে ঋণ নাও।</p>',[['কিনে ফেলো',()=>{if(pay(20000)){S.shop=true;msg('দোকান এখন তোমার!')}},menu.shop]]),
+cars:()=>open('🚗 শোরুম','<p>“নদী GT” গাড়ি — ৳৮,০০০</p>',S.car?[['গাড়ি শোরুমের সামনে আনো',()=>{S.cx=66;S.cz=8;msg('গাড়ি এসে গেছে')}]]:[['কেনো',()=>{if(pay(8000)){S.car=true;S.cx=66;S.cz=8;msg('গাড়ি কেনা হলো!')}}]]),
+fuel:()=>open('⛽ ফুয়েল স্টেশন',`<p>তেল ${Math.round(S.fuel)}%</p>`,[['ট্যাংক ভরো',()=>{const c=Math.ceil((100-S.fuel)*3);if(pay(c))S.fuel=100}]])};
+function phone(){open('📱 ফোন',`<p><b>${stage()}</b> | মোট সম্পদ ${tk(value())} | অভিজ্ঞতা ${S.xp}<br>নগদ ${tk(S.cash)}, ব্যাংক ${tk(S.bank)}, ঋণ ${tk(S.loan)}<br>ব্যবসা: ${S.shop?`স্টক ${S.stock}, আয় ${tk(S.rev)}, খরচ ${tk(S.exp)}`:'এখনো নেই'}<br>গাড়ি: ${S.car?'আছে, তেল '+Math.round(S.fuel)+'%':'নেই'}</p><p><b>মিশন</b><br>${goals.map((g,i)=>(S.done.includes(i)?'✅ ':'⬜ ')+g[0]).join('<br>')}</p>`,
+ [['সেভ করো',()=>msg(save()?'সেভ হয়েছে':'সেভ করা যায়নি')],['নতুন গেম',()=>{},()=>open('নিশ্চিত?','<p>আগের সেভ মুছে যাবে।</p>',[['হ্যাঁ, নতুন করে শুরু',()=>{S=fresh();driving=false;save()}]])]])}
+/* ---------- Input ---------- */
+let near=null;
+function action(){if(paused)return;if(driving){if(Math.abs(speed)>2)return msg('আগে গাড়ি থামাও');const ox=Math.cos(dir)*2.4,oz=-Math.sin(dir)*2.4;
+  for(const k of[1,-1])if(!hit(S.cx+ox*k,S.cz+oz*k,.5)){S.x=S.cx+ox*k;S.z=S.cz+oz*k;driving=false;return}return msg('নামার জায়গা নেই')}
+ if(near==='car'){driving=true;speed=0;py=0}else if(near)menu[near]()}
+const tap=(id,f)=>$(id).addEventListener('pointerdown',e=>{e.preventDefault();f()});
+tap('jump',()=>{if(!driving&&py===0&&!paused)vy=6});tap('run',()=>{running=!running;$('run').style.background=running?'#b45309':''});tap('act',action);tap('phone',phone);
+let jid=null,lid=null,lx=0,ly=0;
+function stick(e){const r=$('joy').getBoundingClientRect();let x=(e.clientX-r.left-55)/45,y=(e.clientY-r.top-55)/45;const l=Math.hypot(x,y);if(l>1){x/=l;y/=l}jx=x;jy=y;$('knob').style.transform=`translate(${x*34}px,${y*34}px)`}
+$('joy').addEventListener('pointerdown',e=>{jid=e.pointerId;$('joy').setPointerCapture(jid);stick(e)});
+$('joy').addEventListener('pointermove',e=>{if(e.pointerId===jid)stick(e)});
+for(const t of['pointerup','pointercancel','lostpointercapture'])$('joy').addEventListener(t,()=>{jid=null;jx=jy=0;$('knob').style.transform=''});
+cv.addEventListener('pointerdown',e=>{lid=e.pointerId;lx=e.clientX;ly=e.clientY;cv.setPointerCapture(lid)});
+cv.addEventListener('pointermove',e=>{if(e.pointerId!==lid)return;yaw-=(e.clientX-lx)*.008;pitch=Math.max(.12,Math.min(1.2,pitch+(e.clientY-ly)*.005));lx=e.clientX;ly=e.clientY});
+for(const t of['pointerup','pointercancel'])cv.addEventListener(t,()=>lid=null);
+addEventListener('visibilitychange',()=>{if(document.hidden)save()});addEventListener('pagehide',save);
+/* ---------- Update ---------- */
+function update(dt){if(mt>0&&(mt-=dt)<=0)$('msg').style.display='none';if(paused)return;tick(dt*2);
+ if(driving){if(S.fuel>0)speed+=-jy*14*dt;speed*=1-dt*(Math.abs(jy)<.1?2:.5);speed=Math.max(-7,Math.min(22,speed));dir-=jx*dt*1.8*Math.max(-1,Math.min(1,speed/6));
+  const nx=S.cx+Math.sin(dir)*speed*dt,nz=S.cz+Math.cos(dir)*speed*dt;if(!hit(nx,nz,1.4)){S.cx=nx;S.cz=nz}else speed=0;S.x=S.cx;S.z=S.cz;S.fuel=Math.max(0,S.fuel-Math.abs(speed)*dt*.08);
+  let d=dir+Math.PI-yaw;d=Math.atan2(Math.sin(d),Math.cos(d));if(lid===null)yaw+=d*dt*2}
+ else{const m=Math.hypot(jx,jy);if(m>.1){const sp=(running&&S.energy>5?9:4.5)*(S.hunger<10?.6:1);const fx=-Math.sin(yaw),fz=-Math.cos(yaw);
+   const mx=fx*-jy-fz*jx,mz=fz*-jy+fx*jx;dir=Math.atan2(mx,mz);const nx=S.x+mx*sp*dt,nz=S.z+mz*sp*dt;if(!hit(nx,S.z,.5))S.x=nx;if(!hit(S.x,nz,.5))S.z=nz;walk+=dt*sp*2;if(running)S.energy=Math.max(0,S.energy-dt*.4)}else walk=0;
+  py+=vy*dt;vy-=16*dt;if(py<=0){py=0;vy=0}}
+ for(const t of traffic){const px=t.h?t.t:t.l,pz=t.h?t.l:t.t,a=((t.h?S.x:S.z)-t.t)*Math.sign(t.v),side=Math.abs((t.h?S.z:S.x)-t.l);
+  if(!(a>0&&a<6&&side<2.5))t.t+=t.v*dt;if(t.t>95)t.t=-95;if(t.t<-95)t.t=95}
+ people.forEach((p,i)=>{if(p.path){const[tx,tz]=p.path[0],dx=tx-p.x,dz=tz-p.z,l=Math.hypot(dx,dz);
+    if(l<.6){p.path.shift();if(!p.path.length){if(p.buy){if(sell())msg('🛒 একজন ক্রেতা পণ্য কিনল');p.buy=false;p.path=[[-66,0],[-44,0]]}else Object.assign(p,spawn(i),{path:null})}}else{p.x+=dx/l*3*dt;p.z+=dz/l*3*dt}}
+   else{p.z+=p.d*2.2*dt;if(Math.abs(p.z)>85)p.d=-Math.sign(p.z)}});
+ if(S.shop&&isOpen()&&S.stock>0&&Math.random()<dt*.25){const p=people.find(q=>!q.path);if(p){p.x=-44;p.z=0;p.buy=true;p.path=[[-66,0],[-66,14]]}}
+ near=null;if(!driving){if(S.car&&Math.hypot(S.x-S.cx,S.z-S.cz)<4)near='car';else{const p=places.find(q=>Math.hypot(S.x-q.dx,S.z-q.dz)<4.5);if(p)near=p.id}}
+ if((saveT+=dt)>5){saveT=0;checkGoals();save()}}
+function hud(){const h=S.min/60|0,m=S.min%60|0,b=v=>`<b style="color:${v<25?'#f87171':'#86efac'}">${Math.round(v)}</b>`;
+ $('hud').innerHTML=`<b style="font-size:16px;color:#fde047">${tk(S.cash)}</b> · দিন ${S.day} · ${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}<br>ক্ষুধা-মুক্তি ${b(S.hunger)} শক্তি ${b(S.energy)}<br>পরিচ্ছন্নতা ${b(S.hyg)} স্বাস্থ্য ${b(S.hp)}`;
+ const a=$('act');a.style.display=driving||near?'block':'none';a.textContent=driving?'নামো':near==='car'?'উঠো':'ঢোকো';
+ const x=$('map').getContext('2d'),X=v=>(v+96);x.fillStyle='#1e293b';x.fillRect(0,0,192,192);x.fillStyle='#64748b';for(const r of[-44,0,44]){x.fillRect(X(r)-4,0,8,192);x.fillRect(0,X(r)-4,192,8)}
+ for(const p of places){x.fillStyle=`rgb(${p.c.map(c=>c*255|0)})`;x.fillRect(X(p.x)-7,X(p.z)-6,14,12);x.fillStyle='#fff';x.font='13px sans-serif';x.fillText(p.n[0],X(p.x)-4,X(p.z)-8)}
+ x.fillStyle='#fde047';x.beginPath();x.arc(X(S.x),X(S.z),5,0,7);x.fill()}
+/* ---------- Render ---------- */
+const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],nm=a=>{const l=Math.hypot(...a);return a.map(v=>v/l)},cr=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+function viewProj(e,t,asp){const z=nm(sub(e,t)),x=nm(cr([0,1,0],z)),y=cr(z,x),f=1/Math.tan(.55),n=.3,fr=260,
+ v=[x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-dot(x,e),-dot(y,e),-dot(z,e),1],p=[f/asp,0,0,0,0,f,0,0,0,0,(fr+n)/(n-fr),-1,0,0,2*fr*n/(n-fr),0],o=new Float32Array(16);
+ for(let c=0;c<4;c++)for(let r=0;r<4;r++)for(let k=0;k<4;k++)o[c*4+r]+=p[k*4+r]*v[c*4+k];return o}
+const car=(x,z,a,c)=>{const s=Math.sin(a),k=Math.cos(a);box(x,.75,z,2.1,.7,4.2,c,a);box(x-s*.3,1.35,z-k*.3,1.9,.6,2.1,[.15,.22,.3],a);for(const u of[-1,1])for(const w of[-1.4,1.4])box(x+k*u+s*w,.4,z-s*u+k*w,.35,.75,.75,[.04,.04,.04],a)};
+const man=(x,y,z,a,c,w)=>{const s=Math.sin(a),k=Math.cos(a),g=Math.sin(w)*.3;for(const u of[-1,1]){box(x+k*u*.18+s*g*u,y+.45,z-s*u*.18+k*g*u,.28,.9,.3,[.12,.14,.22],a);box(x+k*u*.5-s*g*u,y+1.3,z-s*u*.5-k*g*u,.18,.8,.22,c,a)}box(x,y+1.32,z,.75,.85,.4,c,a);box(x,y+2,z,.45,.48,.45,[.72,.5,.36],a);box(x,y+2.28,z,.5,.14,.5,[.08,.05,.03],a)};
+function render(){const d=Math.min(2,devicePixelRatio||1),W=innerWidth*d|0,H=innerHeight*d|0;if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H;gl.viewport(0,0,W,H)}
+ const ang=(S.min/60-6)/12*Math.PI,el=Math.sin(ang),day=Math.max(0,Math.min(1,el*2+.25)),dusk=Math.max(0,1-Math.abs(el)*3);
+ const sky=[.03+.5*day+.35*dusk,.05+.68*day+.1*dusk,.12+.8*day];
+ gl.clearColor(...sky,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ const t=[S.x,1.8+py,S.z];let dist=driving?12:8;while(dist>2&&hit(t[0]+Math.sin(yaw)*Math.cos(pitch)*dist,t[2]+Math.cos(yaw)*Math.cos(pitch)*dist,.3))dist-=.5;
+ const eye=[t[0]+Math.sin(yaw)*Math.cos(pitch)*dist,t[1]+Math.sin(pitch)*dist,t[2]+Math.cos(yaw)*Math.cos(pitch)*dist];
+ gl.uniformMatrix4fv(U.vp,false,viewProj(eye,t,W/H));gl.uniform3fv(U.sun,nm([Math.cos(ang),Math.max(.15,el),.4]));gl.uniform3fv(U.sky,sky);gl.uniform3fv(U.eye,eye);gl.uniform1f(U.day,day);
+ box(0,-.55,0,200,1,200,[.36,.38,.36]);
+ for(const r of[-44,0,44]){box(r,-.03,0,9,.08,196,[.13,.13,.15]);box(0,-.02,r,196,.08,9,[.13,.13,.15]);for(let q=-90;q<96;q+=8){box(r,.03,q,.2,.02,3,[.9,.8,.3]);box(q,.04,r,3,.02,.2,[.9,.8,.3])}
+  for(let q=-78;q<90;q+=22){box(r+5.5,2,q,.2,4,.2,[.2,.2,.22]);box(r+5.5,4.1,q,.7,.3,.7,day<.4?[4,3,1.2]:[.6,.6,.6])}}
+ for(const b of solids){if(b.park){box(b.x,0,b.z,30,.1,30,[.2,.48,.2]);for(const i of[-8,8])for(const j of[-8,8]){box(b.x+i,1.2,b.z+j,.6,2.4,.6,[.35,.22,.1]);box(b.x+i,3.4,b.z+j,3.2,2.6,3.2,[.13,.4,.15])}}
+  else{box(b.x,b.h/2,b.z,b.w,b.h,b.d,b.c,0,1);box(b.x,b.h+.25,b.z,b.w+.4,.5,b.d+.4,[.25,.25,.27])}}
+ for(const p of places){box(p.dx,.08,p.dz,4,.12,3,[1,.8,.15]);box(p.dx,3,p.z+(p.z>0?-6.3:6.3),8,.9,.3,p.c.map(c=>c*1.5))}
+ for(const q of traffic)car(q.h?q.t:q.l,q.h?q.l:q.t,q.h?Math.sign(q.v)*Math.PI/2:q.v>0?0:Math.PI,q.c);
+ if(S.car)car(S.cx,S.cz,driving?dir:(S.lastDir||0),[.9,.75,.1]);if(driving)S.lastDir=dir;
+ people.forEach((p,i)=>man(p.x,0,p.z,p.path?Math.atan2(p.path[0]?p.path[0][0]-p.x:0,p.path[0]?p.path[0][1]-p.z:1):p.d>0?0:Math.PI,p.c,performance.now()/150+i));
+ if(!driving)man(S.x,py,S.z,dir,[.1,.45,.8],walk)}
+let last=performance.now(),hudT=0;
+function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;update(dt);render();if((hudT+=dt)>.15){hudT=0;hud()}requestAnimationFrame(frame)}
+open('LIFE OF BILLIONAIRE','<p>বাম দিকের গোল বোতামে হাঁটো, স্ক্রিন টেনে ক্যামেরা ঘোরাও। হলুদ জায়গায় গেলে “ঢোকো” বোতাম আসবে।<br>প্রথমে অফিসে চাকরি করো, তারপর দোকান কেনো।</p>',hasSave?[['আগের গেম চালু করো',()=>{}],['নতুন গেম',()=>{S=fresh()}]]:[['খেলা শুরু',()=>{}]]);
+hud();requestAnimationFrame(frame);
+window.G={get S(){return S},action,menu,phone,tick,sell,places,hit,get near(){return near}};
+</script></body></html>
